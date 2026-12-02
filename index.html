@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shop Manager</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1d2330;--muted:#6b7280;--accent:#2563eb;--good:#16a34a;--bad:#dc2626;--warn:#d97706;--line:#e5e7eb}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1115;--card:#181b22;--text:#e8eaf0;--muted:#9aa3b2;--accent:#5b8cff;--line:#2a2f3a}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
+header{background:var(--accent);color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:17px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;padding:10px 14px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar>*{flex:1;min-width:140px}
+nav{display:flex;overflow-x:auto;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{flex:none;padding:12px 14px;border:0;background:none;color:var(--muted);font-size:14px;cursor:pointer;border-bottom:2px solid transparent}
+nav button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+main{padding:14px;max-width:960px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.card.alert{border-left:4px solid var(--bad)}
+h2{font-size:15px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.stat small{color:var(--muted)}
+.stat b{display:block;font-size:18px;margin-top:4px}
+input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:14px;margin:4px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1;min-width:120px}
+button{font-size:13px;cursor:pointer;border-radius:8px;padding:7px 11px;border:1px solid var(--line);background:none;color:var(--text)}
+button.p{background:var(--accent);color:#fff;border:0;padding:9px 14px;font-size:14px;margin-top:6px}
+button.g{background:var(--good);color:#fff;border:0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+tr.alert td{background:rgba(220,38,38,.08)}
+.in{color:var(--good)}
+.out{color:var(--bad)}
+.warn{color:var(--warn)}
+.tag{font-size:11px;padding:2px 6px;border-radius:6px;background:var(--line)}
+.wrap{overflow-x:auto}
+small{color:var(--muted)}
+</style>
+</head>
+<body>
+<header><span id="status" style="float:right;font-size:12px;opacity:.9"></span><h1>🏪 Shop Manager · Boutique · Welding · Barber · General</h1></header>
+<div class="bar" id="bar"></div>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY='shopmgr_v1';
+const SHOPS=['Clothes Boutique','Welding Shop','Barber Shop','General Shop'];
+const TABS=[['dash','Dashboard'],['cash','Daily Cash'],['savings','Savings Box'],['stock','Stock'],['orders','Supplier Orders'],['debts','Debtors'],['reports','Reports'],['settings','Settings']];
+const TL={sale:'Money made',expense:'Money taken out',stock:'Stock bought',save_in:'Put in savings',save_out:'Took from savings'};
+const TODAY=()=>new Date().toISOString().slice(0,10);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KSh=n=>'KSh '+Math.round(Number(n)||0).toLocaleString('en-KE');
+const sumOf=(list,t)=>list.filter(x=>x.type===t).reduce((a,x)=>a+Number(x.amount),0);
+const bal=d=>d.amount-(d.payments||[]).reduce((a,p)=>a+p.amount,0);
+const overdue=d=>bal(d)>0&&d.due&&d.due<TODAY();
+const inShop=x=>shopFilter==='All'||x.shop===shopFilter;
+function wa(phone,msg){let p=String(phone||'').replace(/\D/g,'');if(p.startsWith('0'))p='254'+p.slice(1);return 'https://wa.me/'+p+'?text='+encodeURIComponent(msg);}
+
+let db;
+try{db=JSON.parse(localStorage.getItem(KEY));}catch(e){}
+db=Object.assign({settings:{supplierName:'Main supplier',supplier:'0751220969',owner:'0791188062'},cash:[],stock:[],orders:[],debts:[]},db||{});
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db));$('status').textContent='✓ Saved '+new Date().toLocaleTimeString();}catch(e){$('status').textContent='⚠ Not saved: browser storage blocked';}}
+
+let tab='dash',day=TODAY(),shopFilter='All',rFrom=TODAY().slice(0,8)+'01',rTo=TODAY();
+const shopOpts=(sel,all)=>(all?['All',...SHOPS]:SHOPS).map(s=>`<option ${s===sel?'selected':''}>${s}</option>`).join('');
+function table(head,rows){return `<div class="wrap"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.length?rows.join(''):`<tr><td colspan="${head.length}">Nothing here yet</td></tr>`}</table></div>`;}
+
+const views={
+dash(){
+  const today=db.cash.filter(x=>x.date===day&&x.shop!=='Savings'&&inShop(x));
+  const made=sumOf(today,'sale'),out=sumOf(today,'expense')+sumOf(today,'stock');
+  const savedToday=db.cash.filter(x=>x.date===day&&x.shop==='Savings').reduce((a,x)=>a+(x.type==='save_in'?x.amount:-x.amount),0);
+  const box=db.cash.filter(x=>x.shop==='Savings').reduce((a,x)=>a+(x.type==='save_in'?x.amount:-x.amount),0);
+  const owed=db.debts.filter(inShop).reduce((a,d)=>a+Math.max(bal(d),0),0);
+  const low=db.stock.filter(s=>s.qty<=s.min&&inShop(s)).length;
+  const od=db.debts.filter(d=>overdue(d)&&inShop(d));
+  const till=made-out-(shopFilter==='All'?savedToday:0);
+  const byShop=SHOPS.map(s=>{const l=db.cash.filter(x=>x.date===day&&x.shop===s);const m=sumOf(l,'sale'),o=sumOf(l,'expense')+sumOf(l,'stock');return `<tr><td>${s}</td><td class="in">${KSh(m)}</td><td class="out">${KSh(o)}</td><td>${KSh(m-o)}</td></tr>`;});
+  return `<div class="grid">
+    <div class="stat"><small>Money made · ${day}</small><b class="in">${KSh(made)}</b></div>
+    <div class="stat"><small>Money out (expenses + stock)</small><b class="out">${KSh(out)}</b></div>
+    <div class="stat"><small>Cash left in till</small><b>${KSh(till)}</b></div>
+    <div class="stat"><small>M-Pesa received · ${day}</small><b>${KSh(today.filter(x=>x.type==='sale'&&x.pay==='M-Pesa').reduce((a,x)=>a+x.amount,0))}</b></div>
+    <div class="stat"><small>Savings box</small><b>${KSh(box)}</b></div>
+    <div class="stat"><small>Owed to you</small><b>${KSh(owed)}</b></div>
+    <div class="stat"><small>Low stock items</small><b class="${low?'warn':''}">${low}</b></div>
+  </div>
+  ${(!db.lastBackup||(Date.now()-new Date(db.lastBackup).getTime())>7*864e5)?'<div class="card alert"><b>Reminder:</b> download a backup in Settings. It has been over 7 days.</div>':''}
+  ${od.length?`<div class="card alert"><h2>⚠ ${od.length} overdue debt(s)</h2>${od.map(d=>`<div class="row" style="align-items:center;margin:6px 0"><span style="flex:2">${esc(d.name)} — ${KSh(bal(d))} (due ${d.due})</span><button class="g" onclick="remind('${d.id}')">WhatsApp reminder</button></div>`).join('')}<small>Each reminder opens WhatsApp with the message ready. Tap send.</small></div>`:''}
+  <button class="p" onclick="sendSummary()">Send today's summary to my WhatsApp</button>
+  <div class="card"><h2>Breakdown · ${day}</h2>${table(['Shop','Made','Out','Net'],byShop)}</div>`;
+},
+
+cash(){
+  const rows=db.cash.filter(x=>x.date===day&&x.shop!=='Savings'&&inShop(x)).map(x=>`<tr><td>${esc(x.shop)}</td><td>${TL[x.type]}</td><td>${esc(x.note)}</td><td class="${x.type==='sale'?'in':'out'}">${KSh(x.amount)}</td><td><button onclick="editCash('${x.id}')">✎</button> ${x.type==='sale'?`<button onclick="receipt('${x.id}')">🧾</button> `:''}<button onclick="del('cash','${x.id}')">✕</button></td></tr>`);
+  return `<div class="card"><h2>Record for ${day}</h2>
+    <div class="row"><select id="c_shop">${shopOpts(SHOPS[0])}</select>
+    <select id="c_type"><option value="sale">Money made (sales)</option><option value="expense">Money taken out (expense)</option><option value="stock">Stock purchase (money out)</option></select></div>
+    <div class="row"><input id="c_amt" type="number" min="0" placeholder="Amount (KSh)"><select id="c_pay"><option>Cash</option><option>M-Pesa</option></select><input id="c_note" placeholder="Note (optional)"></div>
+    <button class="p" onclick="addCash()">Save entry</button></div>
+    <div class="card"><h2>Entries for ${day}</h2>${table(['Shop','Type','Note','Amount',''],rows)}</div>`;
+},
+
+savings(){
+  const list=db.cash.filter(x=>x.shop==='Savings').sort((a,b)=>b.date.localeCompare(a.date));
+  const bal2=list.reduce((a,x)=>a+(x.type==='save_in'?x.amount:-x.amount),0);
+  const rows=list.map(x=>`<tr><td>${x.date}</td><td class="${x.type==='save_in'?'in':'out'}">${x.type==='save_in'?'Put in':'Took out'}</td><td>${esc(x.note)}</td><td>${KSh(x.amount)}</td><td><button onclick="del('cash','${x.id}')">✕</button></td></tr>`);
+  return `<div class="stat" style="margin-bottom:14px"><small>Savings box balance</small><b>${KSh(bal2)}</b></div>
+    <div class="card"><h2>Put in / take out</h2>
+    <div class="row"><input id="s_date" type="date" value="${day}"><select id="s_type"><option value="save_in">Put in savings</option><option value="save_out">Take out of savings</option></select><input id="s_amt" type="number" min="0" placeholder="Amount (KSh)"></div>
+    <input id="s_note" placeholder="Note (optional)"><button class="p" onclick="addSave()">Save</button></div>
+    <div class="card"><h2>History</h2>${table(['Date','Action','Note','Amount',''],rows)}</div>`;
+},
+
+stock(){
+  const rows=db.stock.filter(inShop).map(s=>`<tr data-n="${esc(s.name.toLowerCase())}" class="${s.qty<=s.min?'alert':''}"><td><b>${esc(s.name)}</b><br><span class="tag">${esc(s.shop)}</span></td><td>${s.qty} ${esc(s.unit)}</td><td>${KSh(s.sell)}</td><td>${s.min}</td><td><button onclick="restock('${s.id}')">+ Restock</button> <button onclick="useOne('${s.id}')">−1</button> <button onclick="del('stock','${s.id}')">✕</button></td></tr>`);
+  return `<div class="card"><h2>Add commodity</h2>
+    <div class="row"><select id="s_shop">${shopOpts(SHOPS[0])}</select><input id="s_name" placeholder="Item name"></div>
+    <div class="row"><input id="s_qty" type="number" min="0" placeholder="Quantity"><input id="s_unit" placeholder="Unit (pcs, kg, bottle)"><input id="s_cost" type="number" min="0" placeholder="Buy price each"><input id="s_sell" type="number" min="0" placeholder="Sell price each"><input id="s_min" type="number" min="0" placeholder="Alert when below"></div>
+    <label><input type="checkbox" id="s_rec" checked style="width:auto"> Also record the purchase cost as money out today</label><br>
+    <button class="p" onclick="addStock()">Save item</button></div>
+    <div class="card"><h2>Stock</h2><input placeholder="Search items…" oninput="filterRows(this.value)">${table(['Item','Qty','Sell price','Alert below','Actions'],rows)}</div>`;
+},
+
+orders(){
+  const low=db.stock.filter(s=>s.qty<=s.min&&inShop(s));
+  const rows=low.map(s=>`<tr><td>${esc(s.name)}<br><span class="tag">${esc(s.shop)}</span></td><td>${s.qty} ${esc(s.unit)}</td><td><input id="o_${s.id}" type="number" min="0" value="${Math.max(s.min*2-s.qty,1)}" style="width:90px"></td></tr>`);
+  const hist=db.orders.slice().reverse().map(o=>`<tr><td>${o.date}</td><td>${o.items.map(i=>esc(i.name)+' × '+i.qty).join('<br>')}</td><td>${o.status}</td><td>${o.status==='Sent'?`<button class="g" onclick="received('${o.id}')">Mark received</button>`:''}</td></tr>`);
+  return `<div class="card"><h2>Low stock → order from ${esc(db.settings.supplierName)}</h2>
+    ${low.length?table(['Item','Have','Order qty'],rows)+`<button class="p" onclick="sendOrder()">Send order on WhatsApp</button>`:'<p>Nothing is low right now ✅</p>'}
+    <small>Supplier: ${esc(db.settings.supplier)}. The order is saved here and WhatsApp opens with the text ready to send.</small></div>
+    <div class="card"><h2>Order history</h2>${table(['Date','Items','Status',''],hist)}</div>`;
+},
+
+debts(){
+  const list=db.debts.filter(d=>inShop(d)&&bal(d)>0).sort((a,b)=>(a.due||'9999')<(b.due||'9999')?-1:1);
+  const rows=list.map(d=>`<tr data-n="${esc(d.name.toLowerCase())}" class="${overdue(d)?'alert':''}"><td><b>${esc(d.name)}</b> <span class="tag">${esc(d.shop)}</span><br><small>${esc(d.phone)}</small></td><td>${KSh(bal(d))}</td><td>${d.due||'—'} ${overdue(d)?'<b class="out">OVERDUE</b>':''}<br><small>${d.reminded?'Last reminder '+d.reminded:'No reminder yet'}</small></td><td><button onclick="payDebt('${d.id}')">Record payment</button> <button class="g" onclick="remind('${d.id}')">WhatsApp reminder</button> <button onclick="del('debts','${d.id}')">✕</button></td></tr>`);
+  return `<div class="card"><h2>Add debtor</h2>
+    <div class="row"><select id="d_shop">${shopOpts(SHOPS[0])}</select><input id="d_name" placeholder="Customer name"><input id="d_phone" placeholder="Customer WhatsApp (07…)"></div>
+    <div class="row"><input id="d_amt" type="number" min="0" placeholder="Amount owed (KSh)"><input id="d_due" type="date" title="Due date"><input id="d_note" placeholder="What for (optional)"></div>
+    <button class="p" onclick="addDebt()">Save debtor</button></div>
+    <div class="card"><h2>Owing money</h2><input placeholder="Search debtors…" oninput="filterRows(this.value)">${table(['Customer','Balance','Due','Actions'],rows)}</div>`;
+},
+
+reports(){
+  const inR=x=>x.date>=rFrom&&x.date<=rTo&&inShop(x);
+  const c=db.cash.filter(x=>x.shop!=='Savings'&&inR(x));
+  const made=sumOf(c,'sale'),mp=c.filter(x=>x.type==='sale'&&x.pay==='M-Pesa').reduce((a,x)=>a+x.amount,0);
+  const out=sumOf(c,'expense')+sumOf(c,'stock');
+  const saved=db.cash.filter(x=>x.shop==='Savings'&&x.date>=rFrom&&x.date<=rTo).reduce((a,x)=>a+(x.type==='save_in'?x.amount:-x.amount),0);
+  const rows=SHOPS.filter(s=>shopFilter==='All'||s===shopFilter).map(s=>{const l=c.filter(x=>x.shop===s);const m=sumOf(l,'sale'),o=sumOf(l,'expense')+sumOf(l,'stock');return `<tr><td>${s}</td><td class="in">${KSh(m)}</td><td class="out">${KSh(o)}</td><td><b>${KSh(m-o)}</b></td></tr>`;});
+  return `<div class="card"><h2>Period report</h2><div class="row"><input type="date" value="${rFrom}" onchange="rFrom=this.value;render()"><input type="date" value="${rTo}" onchange="rTo=this.value;render()"></div></div>
+  <div class="grid">
+    <div class="stat"><small>Money made</small><b class="in">${KSh(made)}</b></div>
+    <div class="stat"><small>Cash received</small><b>${KSh(made-mp)}</b></div>
+    <div class="stat"><small>M-Pesa received</small><b>${KSh(mp)}</b></div>
+    <div class="stat"><small>Money out</small><b class="out">${KSh(out)}</b></div>
+    <div class="stat"><small>Net (made − out)</small><b>${KSh(made-out)}</b></div>
+    <div class="stat"><small>Added to savings</small><b>${KSh(saved)}</b></div>
+  </div>
+  ${monthlyChart()}
+  <div class="card"><h2>By shop</h2>${table(['Shop','Made','Out','Net'],rows)}</div>
+  <div class="card"><h2>Export</h2><button onclick="exportCSV()">Download all records (CSV for Excel)</button></div>`;
+},
+
+settings(){
+  const S=db.settings;
+  return `<div class="card"><h2>Phone numbers</h2>
+    <div class="row"><input id="x_sn" value="${esc(S.supplierName)}" placeholder="Supplier name"><input id="x_sp" value="${esc(S.supplier)}" placeholder="Supplier WhatsApp"><input id="x_ow" value="${esc(S.owner)}" placeholder="Your WhatsApp (shown on reminders)"></div>
+    <button class="p" onclick="saveSettings()">Save settings</button></div>
+    <div class="card"><h2>Backup</h2><button onclick="exportData()">Download backup (.json)</button>
+    <label style="cursor:pointer"> <button onclick="this.nextElementSibling.click()">Restore from backup</button><input type="file" accept=".json" onchange="importData(this)" style="display:none"></label>
+    <p><small>Data lives in this browser. Download a backup regularly.</small></p></div>
+    <div class="card"><button onclick="resetAll()" style="color:var(--bad)">Erase all data</button></div>`;
+}
+};
+
+function filterRows(v){v=v.toLowerCase();document.querySelectorAll('tr[data-n]').forEach(r=>r.style.display=r.dataset.n.includes(v)?'':'none');}
+function sendSummary(){
+  const c=db.cash.filter(x=>x.date===day&&x.shop!=='Savings');
+  const made=sumOf(c,'sale'),out=sumOf(c,'expense')+sumOf(c,'stock');
+  const mp=c.filter(x=>x.type==='sale'&&x.pay==='M-Pesa').reduce((a,x)=>a+x.amount,0);
+  const msg=`Daily summary ${day}\nMoney made: ${KSh(made)} (M-Pesa ${KSh(mp)})\nMoney out: ${KSh(out)}\nNet: ${KSh(made-out)}`;
+  window.open(wa(db.settings.owner,msg),'_blank');
+}
+function exportCSV(){
+  const lines=['date,shop,type,pay,amount,note'].concat(db.cash.map(x=>[x.date,x.shop,x.type,x.pay||'Cash',x.amount,'"'+String(x.note||'').replace(/"/g,'""')+'"'].join(',')));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'}));
+  a.download='cash-'+TODAY()+'.csv';
+  document.body.appendChild(a);a.click();a.remove();
+}
+function editCash(id){
+  const x=db.cash.find(y=>y.id===id);if(!x)return;
+  const a=Number(prompt('Amount (KSh)?',x.amount));if(!(a>0))return;
+  const n=prompt('Note?',x.note||'');
+  x.amount=a;if(n!==null)x.note=n.trim();
+  save();render();
+}
+function receipt(id){
+  const x=db.cash.find(y=>y.id===id);if(!x)return;
+  const w=window.open('','_blank','width=380,height=600');
+  if(!w)return alert('Allow pop-ups to print receipts');
+  w.document.write(`<html><head><title>Receipt</title><style>body{font-family:monospace;width:280px;margin:10px auto}h3{text-align:center;margin:4px 0}hr{border:0;border-top:1px dashed #000}</style></head><body><h3>${esc(x.shop)}</h3><p style='text-align:center'>${x.date}</p><hr><p>Item/Note: ${esc(x.note||'Sale')}</p><p>Payment: ${x.pay||'Cash'}</p><hr><p><b>TOTAL: ${KSh(x.amount)}</b></p><p style='text-align:center'>Thank you for your business</p></body></html>`);
+  w.document.close();w.focus();w.print();
+}
+function monthlyChart(){
+  const now=new Date();const data=[];
+  for(let i=5;i>=0;i--){
+    const m=new Date(now.getFullYear(),now.getMonth()-i,1);
+    const key=m.getFullYear()+'-'+String(m.getMonth()+1).padStart(2,'0');
+    const l=db.cash.filter(x=>x.shop!=='Savings'&&x.date.startsWith(key)&&inShop(x));
+    data.push({k:key,net:sumOf(l,'sale')-sumOf(l,'expense')-sumOf(l,'stock')});
+  }
+  const max=Math.max(1,...data.map(x=>Math.abs(x.net)));
+  return `<div class='card'><h2>Net by month (last 6 months)</h2>${data.map(x=>`<div style='display:flex;align-items:center;gap:8px;margin:6px 0'><span style='width:64px'>${x.k}</span><div style='flex:1;background:var(--line);border-radius:6px'><div style='height:14px;border-radius:6px;background:${x.net>=0?'var(--good)':'var(--bad)'};width:${Math.abs(x.net)/max*100}%'></div></div><span style='width:110px;text-align:right'>${KSh(x.net)}</span></div>`).join('')}</div>`;
+}
+function setTab(t){tab=t;render();}
+function setDay(v){day=v||TODAY();render();}
+function setShop(v){shopFilter=v;render();}
+
+function addCash(){
+  const amt=Number($('c_amt').value);
+  if(!(amt>0))return alert('Enter an amount');
+  db.cash.push({id:uid(),date:day,shop:$('c_shop').value,type:$('c_type').value,pay:$('c_pay').value,amount:amt,note:$('c_note').value.trim()});
+  save();render();
+}
+function addSave(){
+  const amt=Number($('s_amt').value);
+  if(!(amt>0))return alert('Enter an amount');
+  db.cash.push({id:uid(),date:$('s_date').value||day,shop:'Savings',type:$('s_type').value,amount:amt,note:$('s_note').value.trim()});
+  save();render();
+}
+function addStock(){
+  const name=$('s_name').value.trim();
+  if(!name)return alert('Enter the item name');
+  const qty=Number($('s_qty').value)||0,cost=Number($('s_cost').value)||0,shop=$('s_shop').value;
+  db.stock.push({id:uid(),shop,name,unit:$('s_unit').value.trim(),qty,cost,sell:Number($('s_sell').value)||0,min:Number($('s_min').value)||0});
+  if($('s_rec').checked&&qty*cost>0)db.cash.push({id:uid(),date:day,shop,type:'stock',amount:qty*cost,note:'Stock: '+name});
+  save();render();
+}
+function restock(id){
+  const s=db.stock.find(x=>x.id===id);
+  const q=Number(prompt('How many '+s.name+' came in?'));
+  if(!(q>0))return;
+  const c=Number(prompt('Cost per unit (KSh)?',s.cost||0))||0;
+  s.qty+=q;s.cost=c;
+  if(c>0)db.cash.push({id:uid(),date:day,shop:s.shop,type:'stock',amount:q*c,note:'Restock: '+s.name});
+  save();render();
+}
+function useOne(id){const s=db.stock.find(x=>x.id===id);if(s&&s.qty>0)s.qty--;save();render();}
+
+function sendOrder(){
+  const low=db.stock.filter(s=>s.qty<=s.min&&inShop(s));
+  const items=low.map(s=>({stockId:s.id,name:`${s.name} (${s.shop})`,qty:Number($('o_'+s.id).value)||0})).filter(i=>i.qty>0);
+  if(!items.length)return alert('Enter order quantities');
+  const msg=`Order for ${TODAY()}\n`+items.map(i=>`- ${i.name}: ${i.qty}`).join('\n')+`\nPlease confirm availability. Thank you.`;
+  db.orders.push({id:uid(),date:TODAY(),items,status:'Sent'});
+  save();
+  window.open(wa(db.settings.supplier,msg),'_blank');
+  render();
+}
+function received(id){
+  const o=db.orders.find(x=>x.id===id);if(!o)return;
+  o.items.forEach(i=>{const s=db.stock.find(x=>x.id===i.stockId);if(s)s.qty+=i.qty;});
+  o.status='Received';save();render();
+}
+
+function addDebt(){
+  const name=$('d_name').value.trim(),amt=Number($('d_amt').value);
+  if(!name||!(amt>0))return alert('Enter the customer name and amount');
+  db.debts.push({id:uid(),shop:$('d_shop').value,name,phone:$('d_phone').value.trim(),amount:amt,due:$('d_due').value,note:$('d_note').value.trim(),payments:[],reminded:''});
+  save();render();
+}
+function payDebt(id){
+  const d=db.debts.find(x=>x.id===id);
+  const a=Number(prompt('Amount paid by '+d.name+' (KSh)?  Balance now: '+KSh(bal(d))));
+  if(!(a>0))return;
+  const p=Math.min(a,bal(d));
+  d.payments.push({date:TODAY(),amount:p});
+  db.cash.push({id:uid(),date:TODAY(),shop:d.shop,type:'sale',amount:p,note:'Debt payment: '+d.name});
+  save();render();
+}
+function remind(id){
+  const d=db.debts.find(x=>x.id===id);
+  if(!d.phone)return alert('Add the customer WhatsApp number first');
+  const S=db.settings;
+  const msg=`Hello ${d.name}, this is a friendly reminder from ${d.shop}. You have an outstanding balance of ${KSh(bal(d))}${d.due?`, due on ${d.due}`:''}. Please make payment at your earliest convenience. For questions, contact ${S.owner}. Thank you.`;
+  d.reminded=TODAY();save();
+  window.open(wa(d.phone,msg),'_blank');
+  render();
+}
+
+function saveSettings(){
+  db.settings={supplierName:$('x_sn').value.trim()||'Main supplier',supplier:$('x_sp').value.trim(),owner:$('x_ow').value.trim()};
+  save();alert('Saved');render();
+}
+function del(c,id){
+  if(!confirm('Delete this entry?'))return;
+  db[c]=db[c].filter(x=>x.id!==id);save();render();
+}
+function exportData(){
+  const a=document.createElement('a');
+  db.lastBackup=TODAY();save();a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+  a.download='shop-backup-'+TODAY()+'.json';
+  document.body.appendChild(a);a.click();a.remove();
+}
+function importData(input){
+  const f=input.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{try{db=JSON.parse(r.result);save();render();alert('Restored');}catch(e){alert('Invalid backup file');}};
+  r.readAsText(f);
+}
+function resetAll(){
+  if(!confirm('Erase ALL shop data? Download a backup first.'))return;
+  db={settings:db.settings,cash:[],stock:[],orders:[],debts:[]};save();render();
+}
+
+function render(){
+  $('nav').innerHTML=TABS.map(([k,l])=>`<button class="${k===tab?'on':''}" onclick="setTab('${k}')">${l}</button>`).join('');
+  $('bar').innerHTML=`<input type="date" value="${day}" onchange="setDay(this.value)"><select onchange="setShop(this.value)">${shopOpts(shopFilter,true)}</select>`;
+  $('main').innerHTML=views[tab]();
+}
+save();
+render();
+</script>
+</body>
+</html>
